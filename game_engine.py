@@ -6,7 +6,6 @@ from config import (
     PENALTY_DEATH, ENTITY_SHARK, ENTITY_ENEMY_SUB, ENTITY_DIVER
 )
 
-
 class SeaquestEngine:
     @staticmethod
     def init_game(num_players: int = 1) -> dict:
@@ -37,11 +36,16 @@ class SeaquestEngine:
             "threat_level": 1,
             "grid": grid,
             "game_over": False,
+            "feedback": {"type": "info", "msg": "🌊 Missão iniciada! Use as setas para mergulhar."},
             "logs": ["🌊 Missão iniciada! Mergulhe para resgatar os mergulhadores."]
         }
 
         SeaquestEngine._spawn_entities(state, count=4)
         return state
+
+    @staticmethod
+    def set_feedback(state: dict, fb_type: str, message: str):
+        state["feedback"] = {"type": fb_type, "msg": message}
 
     @staticmethod
     def log(state: dict, message: str):
@@ -62,9 +66,12 @@ class SeaquestEngine:
             return False
 
         if player["ap"] < 1:
-            SeaquestEngine.log(state, f"⚠️ {player['name']} sem Pontos de Ação!")
+            msg = f"🛑 Sem raios de energia (0/3 PA)! Clique em 'Encerrar Turno' para continuar."
+            SeaquestEngine.set_feedback(state, "warning", msg)
+            SeaquestEngine.log(state, msg)
             return False
 
+        # Atualiza direção mesmo antes de validar parede (ajuda a mirar sem andar)
         if d_col < 0:
             player["facing"] = "LEFT"
         elif d_col > 0:
@@ -74,12 +81,15 @@ class SeaquestEngine:
         new_c = player["col"] + d_col
 
         if not (0 <= new_r < GRID_ROWS and 0 <= new_c < GRID_COLS):
-            SeaquestEngine.log(state, "🚫 Limite do setor atingido.")
+            msg = "🚫 Movimento inválido! Você chegou na borda do oceano (não gastou energia)."
+            SeaquestEngine.set_feedback(state, "warning", msg)
+            SeaquestEngine.log(state, msg)
             return False
 
         player["row"] = new_r
         player["col"] = new_c
         player["ap"] -= 1
+        SeaquestEngine.set_feedback(state, "info", f"🚤 Submarino movido! Energia restante: {player['ap']}/3 PA.")
 
         SeaquestEngine._resolve_cell_interaction(state, player)
 
@@ -94,12 +104,19 @@ class SeaquestEngine:
             return False
 
         player = SeaquestEngine.get_current_player(state)
-        if not player["alive"] or player["ap"] < 1:
-            SeaquestEngine.log(state, f"⚠️ {player['name']} não pode disparar agora!")
+        if not player["alive"]:
+            return False
+
+        if player["ap"] < 1:
+            msg = f"🛑 Sem energia para atirar (0/3 PA)! Clique em 'Encerrar Turno'."
+            SeaquestEngine.set_feedback(state, "warning", msg)
+            SeaquestEngine.log(state, msg)
             return False
 
         if player["row"] == 0:
-            SeaquestEngine.log(state, "🚫 Torpedos não funcionam na superfície!")
+            msg = "🚫 Tiro inválido! Torpedos só funcionam debaixo d'água. Desça primeiro!"
+            SeaquestEngine.set_feedback(state, "warning", msg)
+            SeaquestEngine.log(state, msg)
             return False
 
         player["ap"] -= 1
@@ -116,22 +133,30 @@ class SeaquestEngine:
                 if cell["type"] == ENTITY_SHARK:
                     player["score"] += POINTS_SHARK
                     state["grid"][player["row"]][target_c] = None
-                    SeaquestEngine.log(state, f"💥 {player['name']} abateu um Tubarão! (+{POINTS_SHARK} PV)")
+                    msg = f"💥 ACERTOU! Tubarão espantado! (+{POINTS_SHARK} pontos)"
+                    SeaquestEngine.set_feedback(state, "success", msg)
+                    SeaquestEngine.log(state, msg)
                     hit = True
                     break
                 elif cell["type"] == ENTITY_ENEMY_SUB:
                     player["score"] += POINTS_ENEMY_SUB
                     state["grid"][player["row"]][target_c] = None
-                    SeaquestEngine.log(state, f"💥 {player['name']} destruiu um Submarino Inimigo! (+{POINTS_ENEMY_SUB} PV)")
+                    msg = f"💥 ALVO DESTRUÍDO! Submarino inimigo abatido! (+{POINTS_ENEMY_SUB} pontos)"
+                    SeaquestEngine.set_feedback(state, "success", msg)
+                    SeaquestEngine.log(state, msg)
                     hit = True
                     break
                 elif cell["type"] == ENTITY_DIVER:
-                    SeaquestEngine.log(state, "🛡️ Torpedo abortado: mergulhador na linha de tiro!")
+                    msg = "🛡️ Tiro travado! Havia um mergulhador amigo na frente."
+                    SeaquestEngine.set_feedback(state, "warning", msg)
+                    SeaquestEngine.log(state, msg)
                     hit = True
                     break
 
         if not hit:
-            SeaquestEngine.log(state, f"💨 {player['name']} disparou torpedo na água.")
+            msg = "💨 O torpedo passou direto na água sem atingir nada."
+            SeaquestEngine.set_feedback(state, "info", msg)
+            SeaquestEngine.log(state, msg)
         return True
     @staticmethod
     def end_turn(state: dict):
@@ -143,7 +168,7 @@ class SeaquestEngine:
         if player["alive"] and player["row"] > 0:
             o2_cost = 2 if player["row"] == 3 else 1
             player["oxygen"] = max(0, player["oxygen"] - o2_cost)
-            SeaquestEngine.log(state, f"🫧 {player['name']} consumiu {o2_cost} O2 (Restante: {player['oxygen']}).")
+            SeaquestEngine.log(state, f"🫧 {player['name']} gastou {o2_cost} O2 (Restante: {player['oxygen']}).")
 
             if player["oxygen"] == 0:
                 SeaquestEngine.log(state, f"💀 {player['name']} ficou sem oxigênio!")
@@ -152,7 +177,6 @@ class SeaquestEngine:
         if state["game_over"]:
             return
 
-        # Avança para o próximo jogador vivo ou executa Fase do Oceano
         for _ in range(state["num_players"]):
             next_idx = (state["current_player_idx"] + 1) % state["num_players"]
             state["current_player_idx"] = next_idx
@@ -166,6 +190,9 @@ class SeaquestEngine:
             next_player = SeaquestEngine.get_current_player(state)
             if next_player["alive"]:
                 next_player["ap"] = ACTION_POINTS_PER_TURN
+                SeaquestEngine.set_feedback(
+                    state, "info", f"⚡ Novo turno de {next_player['name']}! Você tem 3 raios de energia."
+                )
                 break
 
     @staticmethod
@@ -180,11 +207,14 @@ class SeaquestEngine:
                 player["divers"] += 1
                 player["score"] += POINTS_DIVER_PICKUP
                 state["grid"][r][c] = None
-                SeaquestEngine.log(state, f"🤿 {player['name']} resgatou um mergulhador! ({player['divers']}/{MAX_DIVERS})")
+                msg = f"🤿 Mergulhador a bordo! ({player['divers']}/{MAX_DIVERS}) +{POINTS_DIVER_PICKUP} pts"
+                SeaquestEngine.set_feedback(state, "success", msg)
+                SeaquestEngine.log(state, msg)
             else:
-                SeaquestEngine.log(state, f"⚠️ Casco cheio! {player['name']} não pode carregar mais.")
+                msg = "⚠️ Submarino lotado (6/6)! Suba para a superfície para entregar!"
+                SeaquestEngine.set_feedback(state, "warning", msg)
+                SeaquestEngine.log(state, msg)
         elif cell["type"] in (ENTITY_SHARK, ENTITY_ENEMY_SUB):
-            SeaquestEngine.log(state, f"💥 {player['name']} colidiu com um inimigo!")
             state["grid"][r][c] = None
             SeaquestEngine._damage_player(state, player)
 
@@ -195,24 +225,24 @@ class SeaquestEngine:
             player["divers"] = 0
             player["oxygen"] = MAX_OXYGEN
             state["threat_level"] += 1
-            SeaquestEngine.log(
-                state,
-                f"🏆 RESGATE PERFEITO! {player['name']} ganhou +{POINTS_FULL_SQUAD_BONUS} PV! Ameaça: Nível {state['threat_level']}."
-            )
+            msg = f"🏆 RESGATE PERFEITO (6/6)! Você ganhou +{POINTS_FULL_SQUAD_BONUS} PONTOS! Nível {state['threat_level']}!"
+            SeaquestEngine.set_feedback(state, "success", msg)
+            SeaquestEngine.log(state, msg)
         elif player["divers"] > 0:
             rescued = player["divers"] - 1
             pts = rescued * POINTS_DIVER_DELIVERY
             player["score"] += pts
             player["divers"] = 0
             player["oxygen"] = MAX_OXYGEN
-            SeaquestEngine.log(
-                state,
-                f"⚠️ Emergência prematura! 1 mergulhador perdido. +{pts} PV pelos {rescued} salvos."
-            )
+            msg = f"⚠️ Subiu antes de encher (6/6): 1 mergulhador escapou, mas você salvou {rescued} (+{pts} pts) e encheu o ar!"
+            SeaquestEngine.set_feedback(state, "warning", msg)
+            SeaquestEngine.log(state, msg)
         else:
             if player["oxygen"] < MAX_OXYGEN:
                 player["oxygen"] = MAX_OXYGEN
-                SeaquestEngine.log(state, f"🌬️ {player['name']} recarregou O2 na superfície.")
+                msg = "🌬️ Tanque de Oxigênio (O2) 100% cheio novamente!"
+                SeaquestEngine.set_feedback(state, "success", msg)
+                SeaquestEngine.log(state, msg)
 
     @staticmethod
     def _damage_player(state: dict, player: dict):
@@ -222,12 +252,16 @@ class SeaquestEngine:
 
         if player["lives"] <= 0:
             player["alive"] = False
-            SeaquestEngine.log(state, f"☠️ {player['name']} foi eliminado!")
+            msg = f"☠️ {player['name']} perdeu todos os corações!"
+            SeaquestEngine.set_feedback(state, "error", msg)
+            SeaquestEngine.log(state, msg)
             SeaquestEngine._check_game_over(state)
         else:
             player["row"] = 0
             player["oxygen"] = MAX_OXYGEN
-            SeaquestEngine.log(state, f"🔧 {player['name']} emergiu danificado! Vidas restantes: {player['lives']}.")
+            msg = f"💥 Bateu! Perdeu 1 coração (restam {player['lives']} ❤️) e voltou para a superfície."
+            SeaquestEngine.set_feedback(state, "error", msg)
+            SeaquestEngine.log(state, msg)
 
     @staticmethod
     def _ocean_phase(state: dict):
@@ -248,12 +282,10 @@ class SeaquestEngine:
 
         state["grid"] = new_grid
 
-        # Verifica colisões após movimento das entidades
         for p in state["players"]:
             if p["alive"] and p["row"] > 0:
                 SeaquestEngine._resolve_cell_interaction(state, p)
 
-        # Spawna novas entidades nas bordas
         spawns = min(4, 1 + state["threat_level"])
         SeaquestEngine._spawn_entities(state, count=spawns)
 
@@ -282,4 +314,4 @@ class SeaquestEngine:
     def _check_game_over(state: dict):
         if not any(p["alive"] for p in state["players"]):
             state["game_over"] = True
-            SeaquestEngine.log(state, "🏁 FIM DE JOGO! Todos os submarinos foram perdidos.")
+            SeaquestEngine.log(state, "🏁 FIM DE JOGO!")
