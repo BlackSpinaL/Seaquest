@@ -12,7 +12,6 @@ if "game_state" not in st.session_state:
 
 state = st.session_state.game_state
 
-
 def render_board_html(game_state: dict) -> str:
     depth_colors = [
         "#7dd3fc",  # Linha 0: Superfície
@@ -90,8 +89,7 @@ def render_board_html(game_state: dict) -> str:
     html += "</table>"
     return html
 
-
-# --- SIDEBAR: CONFIGURAÇÃO E STATUS ---
+# --- SIDEBAR: CONFIGURAÇÃO E PLACAR ---
 with st.sidebar:
     st.title("🚤 Seaquest Tactical")
 
@@ -111,39 +109,79 @@ with st.sidebar:
         f"Rodada {state['turn_number']}"
     )
 
-    st.subheader("Placar dos Jogadores")
+    st.subheader("🏆 Placar Geral")
     for p in state["players"]:
         status = "🟢" if p["alive"] else "☠️"
         st.markdown(
-            f"**{status} {p['name']}**: `{p['score']} PV` | "
-            f"❤️ {p['lives']} | 🤿 {p['divers']}/{MAX_DIVERS}"
+            f"**{status} {p['name']}**: `{p['score']} pts` | "
+            f"{'❤️' * p['lives']} | 🤿 {p['divers']}/{MAX_DIVERS}"
         )
+
+    st.divider()
+    with st.expander("📖 Como Jogar (Resumo)"):
+        st.markdown("""
+        - **3 Raios (⚡):** Cada movimento ou tiro gasta 1 raio.
+        - **Resgate (🤿):** Passe por cima para pegar. Junte **6/6** e suba até a Superfície para ganhar **+300 pts**!
+        - **Oxigênio (🫧):** Ao clicar em *Encerrar Turno* debaixo d'água, você gasta ar. Suba antes de zerar!
+        - **Torpedo (🚀):** Atira até 3 casas à frente (só funciona submerso).
+        """)
 # --- ÁREA PRINCIPAL ---
 current_p = SeaquestEngine.get_current_player(state)
 
 if state["game_over"]:
-    st.error("🏁 FIM DE JOGO! Confira a pontuação final na barra lateral e clique em 'Nova Partida'.")
+    best_p = max(state["players"], key=lambda x: x["score"])
+    st.error(
+        f"🏁 FIM DE JOGO! Campeão: **{best_p['name']}** com **{best_p['score']} pontos**! "
+        "Clique em '🔄 Nova Partida' no menu esquerdo para jogar de novo."
+    )
 else:
-    col_info1, col_info2, col_info3 = st.columns(3)
-    with col_info1:
-        st.subheader(f"Turno: {current_p['name']}")
-        st.write(f"**Pontos de Ação (PA):** {'⚡' * current_p['ap']} ({current_p['ap']}/3)")
-    with col_info2:
-        st.write(f"**Tanque de Oxigênio ($O_2$):** {current_p['oxygen']}/{MAX_OXYGEN}")
+    col1, col2, col3, col4 = st.columns([1.3, 1.3, 1.4, 1.4])
+    with col1:
+        st.subheader(f"🎮 {current_p['name']}")
+        st.write(f"**Energia:** {'⚡' * current_p['ap']} ({current_p['ap']}/3)")
+    with col2:
+        st.metric("🏆 Pontuação", f"{current_p['score']} pts", f"Vidas: {'❤️' * current_p['lives']}")
+    with col3:
+        st.write(f"**Oxigênio ($O_2$):** {current_p['oxygen']}/{MAX_OXYGEN}")
         st.progress(current_p["oxygen"] / MAX_OXYGEN)
-    with col_info3:
-        st.write(f"**Mergulhadores a Bordo:** {current_p['divers']}/{MAX_DIVERS}")
+    with col4:
+        st.write(f"**Mergulhadores:** {current_p['divers']}/{MAX_DIVERS}")
         st.progress(current_p["divers"] / MAX_DIVERS)
+
+    # --- ALERTAS CRÍTICOS (OXIGÊNIO E CASCO CHEIO) ---
+    if current_p["row"] > 0:
+        if current_p["oxygen"] <= 3:
+            st.error(f"🚨 OXIGÊNIO BAIXO ({current_p['oxygen']}/{MAX_OXYGEN})! Suba agora para a superfície! ⬆️")
+        elif current_p["oxygen"] <= 5:
+            st.warning(f"⚠️ Atenção ao ar ({current_p['oxygen']}/{MAX_OXYGEN})! Comece a voltar para a superfície.")
+        elif current_p["divers"] == MAX_DIVERS:
+            st.success("🎉 SUBMARINO CHEIO (6/6)! Suba para a superfície agora para ganhar +300 pontos!")
+
+    # --- ALERTA DE FIM DE MOVIMENTOS ---
+    if current_p["ap"] == 0:
+        st.info("⏳ Seus 3 raios de energia acabaram! Clique no botão **⏭️ Encerrar Turno** abaixo.")
 
 # Renderiza o Tabuleiro
 st.markdown(render_board_html(state), unsafe_allow_html=True)
 st.write("")
 
+# --- FEEDBACK DA ÚLTIMA AÇÃO (MOVIMENTO INVÁLIDO, TIRO, RESGATE) ---
+fb = state.get("feedback", {"type": "info", "msg": ""})
+if fb["msg"]:
+    if fb["type"] == "error":
+        st.error(fb["msg"])
+    elif fb["type"] == "warning":
+        st.warning(fb["msg"])
+    elif fb["type"] == "success":
+        st.success(fb["msg"])
+    else:
+        st.info(fb["msg"])
+
 # --- CONTROLES TÁTICOS ---
 ctrl_col, log_col = st.columns([1.2, 1])
 
 with ctrl_col:
-    st.subheader("🎮 Painel de Comando")
+    st.subheader("🕹️ Painel de Comando")
 
     _, up_col, _ = st.columns(3)
     with up_col:
@@ -157,7 +195,8 @@ with ctrl_col:
             SeaquestEngine.move_player(state, 0, -1)
             st.rerun()
     with fire_col:
-        if st.button("🚀 Torpedo (1 PA)", type="primary", use_container_width=True, disabled=state["game_over"]):
+        dir_arrow = "➡️" if current_p["facing"] == "RIGHT" else "⬅️"
+        if st.button(f"🚀 Torpedo {dir_arrow}", use_container_width=True, disabled=state["game_over"]):
             SeaquestEngine.fire_torpedo(state)
             st.rerun()
     with right_col:
@@ -172,8 +211,10 @@ with ctrl_col:
             st.rerun()
 
     st.write("")
+    end_btn_type = "primary" if current_p["ap"] == 0 else "secondary"
     if st.button(
         "⏭️ Encerrar Turno (Consome O2 & Move Oceano)",
+        type=end_btn_type,
         use_container_width=True,
         disabled=state["game_over"]
     ):
@@ -181,7 +222,7 @@ with ctrl_col:
         st.rerun()
 
 with log_col:
-    st.subheader("📡 Sonar & Log de Combate")
+    st.subheader("📡 Histórico do Sonar")
     log_container = st.container(height=230)
     with log_container:
         for entry in state["logs"]:
