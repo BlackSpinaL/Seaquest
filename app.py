@@ -1,13 +1,13 @@
 import streamlit as st
 from config import (
     GRID_ROWS, GRID_COLS, MAX_OXYGEN, MAX_DIVERS,
+    MAX_TURNS, TARGET_SCORE,
     ENTITY_SHARK, ENTITY_ENEMY_SUB, ENTITY_DIVER
 )
 from game_engine import SeaquestEngine
 
 st.set_page_config(page_title="Seaquest Online", page_icon="🚤", layout="wide")
 
-# --- ARMAZENAMENTO COMPARTILHADO ENTRE JOGADORES ---
 @st.cache_resource
 def get_rooms_store() -> dict:
     return {}
@@ -25,7 +25,6 @@ with st.sidebar:
 
     num_p = st.selectbox("Total de Jogadores na Sala", options=[1, 2, 3, 4], index=1)
 
-    # Cria a sala automaticamente se ainda não existir
     if room_code not in rooms:
         rooms[room_code] = SeaquestEngine.init_game(num_players=num_p)
 
@@ -41,10 +40,11 @@ with st.sidebar:
     my_player_idx = player_options[selected_label]
 
     st.divider()
+    rodadas_restantes = max(0, MAX_TURNS - state["turn_number"] + 1)
     st.metric(
         f"Sala: {room_code}",
-        f"Ameaça Nível {state['threat_level']}",
-        f"Rodada {state['turn_number']}"
+        f"Faltam {rodadas_restantes} rodadas",
+        f"Meta: {TARGET_SCORE} pts | Ameaça Nv.{state['threat_level']}"
     )
 
     st.subheader("🏆 Placar da Sala")
@@ -57,11 +57,12 @@ with st.sidebar:
         )
 
     st.divider()
-    with st.expander("📖 Como Jogar Online"):
-        st.markdown("""
-        1. Digite o **mesmo Código da Sala** nos dois aparelhos (ex: `OCEANO`).
-        2. Um escolhe **Submarino 1** e o outro escolhe **Submarino 2**.
-        3. A tela atualiza sozinha a cada 2 segundos!
+    with st.expander("📖 Regras Rápidas"):
+        st.markdown(f"""
+        - **Como Vencer:** Faça **{TARGET_SCORE} pontos** ou tenha mais pontos ao fim de **{MAX_TURNS} rodadas**!
+        - **Sala Online:** Digite o mesmo código nos dois aparelhos e escolha submarinos diferentes.
+        - **Resgate (🤿):** Junte **6/6** e suba até a Superfície para ganhar **+300 pts**!
+        - **Oxigênio (🫧):** Suba antes de zerar o tanque ao clicar em *Encerrar Turno*.
         """)
 
 def render_board_html(game_state: dict) -> str:
@@ -140,8 +141,10 @@ def render_live_game(code: str, player_idx: int):
 
     if game_state["game_over"]:
         best_p = max(game_state["players"], key=lambda x: x["score"])
-        st.error(
-            f"🏁 FIM DE JOGO! Campeão da Sala **{code}**: **{best_p['name']}** com **{best_p['score']} pontos**!"
+        reason = game_state.get("win_reason", "Partida encerrada!")
+        st.success(
+            f"🏆 FIM DE JOGO ({reason}) — Campeão: **{best_p['name']}** com **{best_p['score']} pontos**! "
+            "Clique em '🔄 Reiniciar Sala' no menu esquerdo para jogar novamente."
         )
     else:
         col1, col2, col3, col4 = st.columns([1.3, 1.3, 1.4, 1.4])
@@ -149,7 +152,11 @@ def render_live_game(code: str, player_idx: int):
             st.subheader(f"🎮 Vez de: {current_p['name']}")
             st.write(f"**Energia:** {'⚡' * current_p['ap']} ({current_p['ap']}/3)")
         with col2:
-            st.metric(f"🏆 Seus Pontos ({my_p['name']})", f"{my_p['score']} pts", f"Vidas: {'❤️' * my_p['lives']}")
+            st.metric(
+                f"🏆 Seus Pontos ({my_p['name']})",
+                f"{my_p['score']} / {TARGET_SCORE}",
+                f"Vidas: {'❤️' * my_p['lives']}"
+            )
         with col3:
             st.write(f"**Seu Oxigênio ($O_2$):** {my_p['oxygen']}/{MAX_OXYGEN}")
             st.progress(my_p["oxygen"] / MAX_OXYGEN)
