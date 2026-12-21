@@ -7,6 +7,9 @@ INITIAL_LIVES = 3
 ACTION_POINTS_PER_TURN = 3
 TORPEDO_RANGE = 3
 
+MAX_TURNS = 15          # Fim de jogo após 15 rodadas completas
+TARGET_SCORE = 1000     # Ou vitória imediata ao atingir 1.000 pontos
+
 POINTS_SHARK = 20
 POINTS_ENEMY_SUB = 40
 POINTS_DIVER_PICKUP = 10
